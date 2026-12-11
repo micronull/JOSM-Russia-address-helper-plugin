@@ -8,7 +8,8 @@ enum class NSPDLayer(@JsonFormat(shape = JsonFormat.Shape.OBJECT) val layerId: I
     CONSTRUCTS(36328, "Сооружения"),
     UNFINISHED(36329, "Строящиеся объекты"),
     PLACES_BOUNDARIES(36281, "Административные границы НП"),
-    MUNICIPALITY_BOUNDARIES(36278, "Границы муниципальных образований");
+    MUNICIPALITY_BOUNDARIES(36278, "Границы муниципальных образований"),
+    DESIGNATED_NATURAL_RESERVES(875845, "Особо охраняемые природные территории");
 
     fun isBuilding(): Boolean {
         return this == BUILDING || this == UNFINISHED

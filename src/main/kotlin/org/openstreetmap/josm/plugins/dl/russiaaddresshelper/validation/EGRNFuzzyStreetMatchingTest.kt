@@ -11,6 +11,7 @@ import org.openstreetmap.josm.data.validation.Test
 import org.openstreetmap.josm.data.validation.TestError
 import org.openstreetmap.josm.gui.ExtendedDialog
 import org.openstreetmap.josm.gui.MainApplication
+import org.openstreetmap.josm.gui.progress.ProgressMonitor
 import org.openstreetmap.josm.gui.widgets.JMultilineLabel
 import org.openstreetmap.josm.gui.widgets.JosmTextField
 import org.openstreetmap.josm.plugins.dl.russiaaddresshelper.RussiaAddressHelperPlugin
@@ -20,7 +21,10 @@ import org.openstreetmap.josm.plugins.dl.russiaaddresshelper.tools.GeometryHelpe
 import org.openstreetmap.josm.plugins.dl.russiaaddresshelper.tools.TagHelper.Companion.splitLongValue
 import org.openstreetmap.josm.tools.GBC
 import org.openstreetmap.josm.tools.I18n
+import org.openstreetmap.josm.tools.ImageProvider
+import org.openstreetmap.josm.tools.ImageProvider.ImageSizes
 import java.awt.GridBagLayout
+import javax.swing.JButton
 import javax.swing.JLabel
 import javax.swing.JPanel
 
@@ -33,6 +37,7 @@ class EGRNFuzzyStreetMatchingTest : Test(
     private var parsedStreetToPrimitiveMap: Map<String, Pair<Set<OsmPrimitive>, String>> = mutableMapOf()
     private var editedOsmStreetName: String = ""
     private val osmStreetNameEditBox = JosmTextField("")
+    private var cacheProcessed = false
 
     override fun visit(w: Way) {
         visitForPrimitive(w)
@@ -42,7 +47,16 @@ class EGRNFuzzyStreetMatchingTest : Test(
         visitForPrimitive(r)
     }
 
+    override fun startTest(progressMonitor: ProgressMonitor?) {
+        parsedStreetToPrimitiveMap = mutableMapOf()
+        editedOsmStreetName = ""
+        osmStreetNameEditBox.text = ""
+        cacheProcessed = false
+        super.startTest(progressMonitor)
+    }
+
     fun visitForPrimitive(p: OsmPrimitive) {
+        if (cacheProcessed) return
         if (!p.isUsable) return
         if (parsedStreetToPrimitiveMap.isNotEmpty()) return
         RussiaAddressHelperPlugin.cache.responses.forEach { entry ->
@@ -52,7 +66,8 @@ class EGRNFuzzyStreetMatchingTest : Test(
             addresses.forEach {
                 if (addressInfo?.getPreferredAddress() == it) {
                     if (it.flags.contains(ParsingFlags.STREET_NAME_FUZZY_MATCH) && !primitive.hasTag("addr:street")
-                        && !entry.value.isIgnored(EGRNTestCode.EGRN_STREET_FUZZY_MATCHING)) {
+                        && !entry.value.isIgnored(EGRNTestCode.EGRN_STREET_FUZZY_MATCHING)
+                    ) {
                         val parsedStreetName = it.parsedStreet.extractedType?.name + " " + it.parsedStreet.extractedName
                         val osmObjName = it.parsedStreet.name
                         var affectedPrimitives =
@@ -72,22 +87,7 @@ class EGRNFuzzyStreetMatchingTest : Test(
                 }
             }
         }
-
-        parsedStreetToPrimitiveMap.forEach { entry ->
-            val errorPrimitives = entry.value.first
-            errorPrimitives.forEach{RussiaAddressHelperPlugin.cache.markProcessed(it, EGRNTestCode.EGRN_STREET_FUZZY_MATCHING)}
-            val highlightPrimitives: List<OsmPrimitive> = errorPrimitives.map{ p -> GeometryHelper.getOuterWays(p)}.flatten()
-            errors.add(
-                TestError.builder(
-                    this, Severity.ERROR,
-                    EGRNTestCode.EGRN_STREET_FUZZY_MATCHING.code
-                )
-                    .message(I18n.tr(EGRNTestCode.EGRN_STREET_FUZZY_MATCHING.message) + ": ${entry.key} " + " -> " + entry.value.second)
-                    .primitives(errorPrimitives)
-                    .highlight(highlightPrimitives)
-                    .build()
-            )
-        }
+        cacheProcessed = true
     }
 
     override fun fixError(testError: TestError): Command? {
@@ -141,11 +141,26 @@ class EGRNFuzzyStreetMatchingTest : Test(
 
         osmStreetNameEditBox.text = egrnStreetName
         p.add(JLabel(I18n.tr("Переименовать улицу в:")), GBC.std())
-        p.add(osmStreetNameEditBox, GBC.eop().fill(GBC.HORIZONTAL))
         editedOsmStreetName = osmStreetNameEditBox.text
 
+        val reversePartsButton = JButton(ImageProvider.get("dialogs/refresh", ImageSizes.SMALLICON))
+        reversePartsButton.isEnabled = osmStreetNameEditBox.text.isNotBlank()
+        reversePartsButton.toolTipText = "Поменять местами части названия"
+        p.add(reversePartsButton, GBC.std().anchor(GBC.CENTER).fill(GBC.NONE).insets(5))
+        p.add(osmStreetNameEditBox, GBC.eol().anchor(GBC.CENTER).fill(GBC.HORIZONTAL))
+        reversePartsButton.addActionListener {
+            run {
+                val addressParts = osmStreetNameEditBox.text.split(' ').toMutableList()
+                if (addressParts.size > 1) {
+                    val first = addressParts.removeFirst()
+                    addressParts.add(first)
+                    osmStreetNameEditBox.text = addressParts.joinToString(" ")
+                }
+            }
+        }
+
         val buttonTexts = arrayOf(
-            I18n.tr("Assign address by street")+": $osmStreetName",
+            I18n.tr("Assign address by street") + ": $osmStreetName",
             I18n.tr("Rename street"),
             I18n.tr("Cancel")
         )
@@ -207,7 +222,27 @@ class EGRNFuzzyStreetMatchingTest : Test(
     }
 
     override fun endTest() {
-        parsedStreetToPrimitiveMap = mutableMapOf()
+        parsedStreetToPrimitiveMap.forEach { entry ->
+            val errorPrimitives = entry.value.first
+            errorPrimitives.forEach {
+                RussiaAddressHelperPlugin.cache.markProcessed(
+                    it,
+                    EGRNTestCode.EGRN_STREET_FUZZY_MATCHING
+                )
+            }
+            val highlightPrimitives: List<OsmPrimitive> =
+                errorPrimitives.map { p -> GeometryHelper.getOuterWays(p) }.flatten()
+            errors.add(
+                TestError.builder(
+                    this, Severity.ERROR,
+                    EGRNTestCode.EGRN_STREET_FUZZY_MATCHING.code
+                )
+                    .message(I18n.tr(EGRNTestCode.EGRN_STREET_FUZZY_MATCHING.message) + ": ${entry.key} " + " -> " + entry.value.second)
+                    .primitives(errorPrimitives)
+                    .highlight(highlightPrimitives)
+                    .build()
+            )
+        }
         super.endTest()
     }
 

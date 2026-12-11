@@ -169,6 +169,12 @@ msgstr "Настройка слоев запроса"
 msgid "Layer shift settings"
 msgstr "Слой коррекции запроса"
 
+msgid "Shift all EGRN layers together with selected shift layer"
+msgstr "Сдвигать все слои WMS ПКК при сдвиге выбранного слоя коррекции"
+
+msgid "Shift layer found in settings, but is absent in current layers, correction not applied. Name:"
+msgstr "Среди подключенных слоев не найден слой, сохраненный в настройках как слой коррекции. Имя:"
+
 msgid "Miscellaneous"
 msgstr "Разное"
 
@@ -487,11 +493,23 @@ msgstr "Линия улицы должна быть ближе чем, метр�
 msgid "Place node should be closer than, meters:"
 msgstr "Точка места должна быть ближе чем, метров:"
 
-msgid "EGRN street/place too far"
-msgstr "ЕГРН проверка геометрии "
+msgid "EGRN street too far"
+msgstr "ЕГРН улица слишком далеко"
 
-msgid "EGRN street/place way too far from street/place in OSM"
-msgstr "ЕГРН валидация на близость улицы/места к данным ОСМ"
+msgid "EGRN place too far"
+msgstr "ЕГРН НП слишком далеко"
+
+msgid "EGRN street way too far from street in OSM"
+msgstr "ЕГРН валидация на близость улицы к данным ОСМ"
+
+msgid "Add name to selected ways"
+msgstr "Присвоить имя линиям"
+
+msgid "Name of street to be assigned"
+msgstr "Улице будет присвоено имя"
+
+msgid "EGRN place way too far from place in OSM"
+msgstr "ЕГРН валидация на близость места к данным ОСМ"
 
 msgid "EGRN street found too far"
 msgstr "ЕГРН улица слишком далеко"

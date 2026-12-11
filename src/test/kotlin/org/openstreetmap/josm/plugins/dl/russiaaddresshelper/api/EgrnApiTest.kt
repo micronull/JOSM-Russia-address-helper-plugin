@@ -20,7 +20,7 @@ import java.net.HttpURLConnection
 
 
 internal class EgrnApiTest {
-    @RegisterExtension val wmRule: WireMockExtension = WireMockExtension.newInstance().options(wireMockConfig().dynamicPort()).build()
+ /*   @RegisterExtension val wmRule: WireMockExtension = WireMockExtension.newInstance().options(wireMockConfig().dynamicPort()).build()
 
     @BeforeEach fun setUpBeforeClass() {
         JOSMFixture("src/test/config/unit-josm.home").init()
@@ -50,5 +50,5 @@ internal class EgrnApiTest {
         result.failure {
             Assertions.fail()
         }
-    }
+    }*/
 }

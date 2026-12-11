@@ -4,6 +4,7 @@ import org.openstreetmap.josm.plugins.dl.russiaaddresshelper.api.NSPDFeature
 import org.openstreetmap.josm.plugins.dl.russiaaddresshelper.api.NSPDLayer
 import org.openstreetmap.josm.plugins.dl.russiaaddresshelper.api.NSPDOptions
 import org.openstreetmap.josm.plugins.dl.russiaaddresshelper.api.NSPDResponse
+import org.openstreetmap.josm.plugins.dl.russiaaddresshelper.models.OoptInfoRecord
 import org.openstreetmap.josm.plugins.dl.russiaaddresshelper.parsers.ParsedAddress
 import org.openstreetmap.josm.plugins.dl.russiaaddresshelper.settings.io.TagSettingsReader
 import org.openstreetmap.josm.plugins.dl.russiaaddresshelper.settings.io.TagSettingsReader.Companion.EGRN_BUILDING_TYPES_SETTINGS
@@ -62,7 +63,7 @@ class TagHelper {
                             levels = resultFloors
                         }
                         buildTags["fixme"] = "resurvey building:levels"
-                        buildTags["building:underground:levels"] = resultUndergroundFloors.toString()
+                        buildTags["building:levels:underground"] = resultUndergroundFloors.toString()
                         if (levels != null) {
                             buildTags["building:levels"] = levels.toString()
                         }
@@ -168,8 +169,17 @@ class TagHelper {
         fun getPlaceTags(feature: NSPDFeature?): Map<String, String> {
             val placeTags: MutableMap<String, String> = mutableMapOf()
             if (feature?.properties?.options != null) {
+                val properties = feature.properties
+                if (!properties.descr.isNullOrBlank()) {
+                    placeTags.plusAssign(splitLongValue("autoremove:description", properties.descr))
+                }
+
+                if (!properties.label.isNullOrBlank() && !properties.label.equals(properties.descr)) {
+                    placeTags.plusAssign(splitLongValue("autoremove:label", properties.label))
+                }
+
                 val options: NSPDOptions = feature.properties.options
-                if (!options.description.isNullOrBlank()) {
+                if (!options.description.isNullOrBlank() && !options.description.equals(feature.properties)) {
                     placeTags.plusAssign(splitLongValue("autoremove:description", options.description))
                 }
                 if (!options.loc.isNullOrBlank() && options.loc != options.description) {
@@ -181,6 +191,17 @@ class TagHelper {
                 if (!options.documentName.isNullOrBlank()) {
                     placeTags.plusAssign(splitLongValue("autoremove:geometry:docName", options.documentName))
                 }
+                if (!options.documentDate.isNullOrBlank()) {
+                    placeTags["source:geometry:date"] = options.documentDate
+                }
+            }
+            return placeTags
+        }
+
+        fun getBasePlaceTags(feature: NSPDFeature?): MutableMap<String, String> {
+            val placeTags: MutableMap<String, String> = mutableMapOf()
+            if (feature?.properties?.options != null) {
+                val options: NSPDOptions = feature.properties.options
                 if (!options.documentDate.isNullOrBlank()) {
                     placeTags["source:geometry:date"] = options.documentDate
                 }
@@ -214,6 +235,44 @@ class TagHelper {
                 }
             }
             return placeTags
+        }
+
+        fun getOoptTags(ooptData: OoptInfoRecord) : MutableMap<String,String> {
+            val result : MutableMap<String,String> = mutableMapOf()
+            putIfNotBlank(result, "autoremove:oopt:error", ooptData.error)
+            if (ooptData.error == null) {
+                result["boundary"]="protected_area"
+                putIfNotBlank(result,"name", ooptData.name)
+                putIfNotBlank(result,"protection_title", ooptData.protectionTitle)
+                putIfNotBlank(result,"protect_class", ooptData.protectClass)
+            }
+            if (ooptData.name != ooptData.rawNameByDoc) {
+                putIfNotBlank(result, "name", ooptData.name)
+            }
+            putIfNotBlank(result,"protection_title", ooptData.protectionTitle)
+            putIfNotBlank(result,"protect_class", ooptData.protectClass)
+            putIfNotBlank(result,"autoremove:oopt:name_raw", ooptData.rawNameByDoc)
+            putIfNotBlank(result,"autoremove:oopt:type_boundary_value", ooptData.typeBoundaryValue)
+            putIfNotBlank(result,"autoremove:oopt:type_zone", ooptData.typeZone)
+            putIfNotBlank(result,"autoremove:oopt:legal_act_document_name", ooptData.legalActDocumentName)
+            putIfNotBlank(result,"autoremove:oopt:legal_act_number", ooptData.legalActNumber)
+            putIfNotBlank(result,"autoremove:oopt:legal_act_date", ooptData.legalActDate)
+            putIfNotBlank(result,"autoremove:oopt:legal_act_issuer", ooptData.legalActIssuer)
+            putIfNotBlank(result,"autoremove:oopt:encumbrance", ooptData.encumbrance)
+
+            return result
+        }
+
+        fun getBaseOoptTags(ooptData: OoptInfoRecord) : MutableMap<String,String> {
+            val result: MutableMap<String, String> = mutableMapOf()
+            putIfNotBlank(result, "source:date", ooptData.legalActDate)
+            return result
+        }
+
+        fun putIfNotBlank (tags: MutableMap<String,String>, tag: String, value: String?) {
+            if (value?.isNotBlank() == true && tag.isNotBlank()) {
+                tags.putAll(splitLongValue(tag,value))
+            }
         }
 
         fun getAddressTagsForClickAction(address: ParsedAddress?): MutableMap<String, String> {
@@ -337,45 +396,51 @@ class TagHelper {
         }
 
         fun splitLongString(value: String, maxChunkSize: Int, isAddress: Boolean = false): Array<String> {
+            if (maxChunkSize <= 0 || maxChunkSize > value.length) return arrayOf(value.trim())
             var start = 0
             val result: MutableList<String> = mutableListOf()
-            var partIndex = 0
             while (start < value.length) {
                 var end = minOf(start + maxChunkSize, value.length)
                 if (end < value.length) {
-                    val lastDivider = getLastDivider(value, end)
+                    val lastDivider = getLastDivider(value,start, end - 1)
                     if (lastDivider != null) {
-                        if (isAddress && (value[lastDivider-1] == '.' || value[lastDivider+1].isDigit())) {
-                            val previousDivider = getLastDivider(value, lastDivider - 1)
+                        val prevChar = value.getOrNull(lastDivider-1)
+                        val nextChar = value.getOrNull(lastDivider+1)
+                        if (isAddress && (prevChar == '.' || nextChar?.isDigit() == true)) {
+                            val previousDivider = getLastDivider(value, start, lastDivider - 1)
                             end = if (previousDivider != null) {
                                 previousDivider + 1
                             } else {
-                                lastDivider+1
+                                lastDivider + 1
                             }
                         } else {
                             end = lastDivider + 1
                         }
                     }
                 }
-
-                result.add(value.substring(start, end).trim())
+                val part = value.substring(start, end).trim()
+                if (part.isNotEmpty()) result.add(part)
 
                 start = end
                 while (start < value.length && value[start].isWhitespace()) {
                     start++
                 }
-                partIndex++
             }
             return result.toTypedArray()
         }
 
-        private fun getLastDivider(value: String, endIndex : Int) : Int? {
-            val delimiters = setOf(';', ',', ' ')
-            return delimiters.firstNotNullOfOrNull { char ->
-                val lastIndex = value.lastIndexOf(char,endIndex)
-                if (lastIndex != -1) lastIndex else null
+        private fun getLastDivider(value: String, startIndex: Int, endIndex: Int): Int? {
+            for (i in endIndex downTo startIndex) {
+                when (value[i]) {
+                    ';', ',', ' ' -> return i
+                }
             }
+            return null
         }
+
+
+
+
     }
 
     object CyrillicHomoglyphs {

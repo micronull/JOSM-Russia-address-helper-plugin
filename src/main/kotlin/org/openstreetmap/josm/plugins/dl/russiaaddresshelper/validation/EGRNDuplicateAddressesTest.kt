@@ -3,6 +3,7 @@ package org.openstreetmap.josm.plugins.dl.russiaaddresshelper.validation
 import org.openstreetmap.josm.command.ChangePropertyCommand
 import org.openstreetmap.josm.command.Command
 import org.openstreetmap.josm.command.SequenceCommand
+import org.openstreetmap.josm.data.UndoRedoHandler
 import org.openstreetmap.josm.data.osm.*
 import org.openstreetmap.josm.data.validation.Severity
 import org.openstreetmap.josm.data.validation.Test
@@ -13,6 +14,7 @@ import org.openstreetmap.josm.gui.Notification
 import org.openstreetmap.josm.gui.widgets.JMultilineLabel
 import org.openstreetmap.josm.plugins.dl.russiaaddresshelper.RussiaAddressHelperPlugin
 import org.openstreetmap.josm.plugins.dl.russiaaddresshelper.models.OSMAddress
+import org.openstreetmap.josm.plugins.dl.russiaaddresshelper.settings.io.MassActionSettingsReader.Companion.EGRN_MASS_ACTION_NEW_PROCESS
 import org.openstreetmap.josm.plugins.dl.russiaaddresshelper.tools.GeometryHelper
 import org.openstreetmap.josm.plugins.dl.russiaaddresshelper.tools.TagHelper.Companion.splitLongValue
 import org.openstreetmap.josm.tools.GBC
@@ -23,10 +25,11 @@ import java.awt.GridBagLayout
 import java.awt.event.ActionEvent
 import javax.swing.JOptionPane
 import javax.swing.JPanel
+import javax.swing.SwingUtilities
 
 
-class EGRNNewDuplicateAddressesTest : Test(
-    I18n.tr("EGRN duplicate addresses new"),
+class EGRNDuplicateAddressesTest : Test(
+    I18n.tr("EGRN duplicate addresses"),
     I18n.tr("EGRN test for duplicate addresses received from registry")
 ) {
 
@@ -75,13 +78,6 @@ class EGRNNewDuplicateAddressesTest : Test(
     }
 
     override fun fixError(testError: TestError): Command? {
-        // Диалог и повторный запрос — только после endUpdate() из FixTask, иначе
-        // перерисовка карты и рабочий поток валидатора блокируют друг друга.
-        RussiaAddressHelperPlugin.runFixAfterDatasetUpdate { fixErrorDeferred(testError) }
-        return null
-    }
-
-    private fun fixErrorDeferred(testError: TestError): Command? {
         val assignAllLimit = 5
         //примитивы содержат и новые и уже существующие в ОСМ
         val affectedPrimitives = testError.primitives.toSet()
@@ -163,18 +159,36 @@ class EGRNNewDuplicateAddressesTest : Test(
         val cmds: MutableList<Command> = mutableListOf()
         var msg = "default message"
 
-        if (answer == 1 || answer == 2) {
-            //remove address tags for all primitives in error
-            cmds.add(removeAddressTagsCommand(affectedPrimitives))
-
-            if (answer == 1) {
-                // TODO find a way to correctly re-request data
-                val dataSet: DataSet = OsmDataManager.getInstance().editDataSet ?: return null
-                dataSet.setSelected(affectedPrimitives)
-                RussiaAddressHelperPlugin.selectAction.actionPerformed(ActionEvent(this, 0, ""))
-                return null
+        if (answer == 1) {
+            SwingUtilities.invokeLater {
+                UndoRedoHandler.getInstance().add(removeAddressTagsCommand(affectedPrimitives))
+                affectedPrimitives.forEach { RussiaAddressHelperPlugin.cache.remove(it) }
+                if (EGRN_MASS_ACTION_NEW_PROCESS.get()) {
+                    RussiaAddressHelperPlugin.selectAction.massRequestForSelection(testError.primitives.toList()) { command, _ ->
+                            command?.let { UndoRedoHandler.getInstance().add(it) }
+                            val toValidate = RussiaAddressHelperPlugin.cache.responses.keys.filter { !it.isDeleted }
+                            RussiaAddressHelperPlugin.runEgrnValidation(toValidate)
+                    }
+                } else {
+                    // старый путь: runFixAfterDatasetUpdate сам вернёт управление в EDT
+                    RussiaAddressHelperPlugin.runFixAfterDatasetUpdate {
+                        val dataSet = OsmDataManager.getInstance().editDataSet
+                        if (dataSet != null) {
+                            dataSet.setSelected(affectedPrimitives)
+                            RussiaAddressHelperPlugin.selectAction.actionPerformed(ActionEvent(this, 0, ""))
+                        }
+                        null
+                    }
+                }
             }
-            msg = "Removed duplicate address tags from all found primitives"
+            return null
+        }
+
+        if (answer == 2) {
+            return SequenceCommand(
+                I18n.tr("Removed duplicate address tags from all found primitives"),
+                listOf(removeAddressTagsCommand(affectedPrimitives))
+            )
         }
 
         if (answer == 3) {
@@ -274,7 +288,7 @@ class EGRNNewDuplicateAddressesTest : Test(
     }
 
     override fun isFixable(testError: TestError): Boolean {
-        return testError.tester is EGRNNewDuplicateAddressesTest
+        return testError.tester is EGRNDuplicateAddressesTest
     }
 
     private fun removeAddressTagsCommand(primitives: Collection<OsmPrimitive>): Command {

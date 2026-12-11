@@ -3,6 +3,7 @@ package org.openstreetmap.josm.plugins.dl.russiaaddresshelper.actions
 import org.openstreetmap.josm.actions.JosmAction
 import org.openstreetmap.josm.data.imagery.ImageryInfo
 import org.openstreetmap.josm.data.imagery.ImageryLayerInfo
+import org.openstreetmap.josm.plugins.dl.russiaaddresshelper.RussiaAddressHelperPlugin
 import org.openstreetmap.josm.plugins.dl.russiaaddresshelper.api.NSPDLayer
 import org.openstreetmap.josm.plugins.dl.russiaaddresshelper.settings.io.EgrnSettingsReader
 import org.openstreetmap.josm.tools.I18n
@@ -37,11 +38,7 @@ class AddNSPDLayersAction : JosmAction(
 
     private fun getWMSUrl(layer: NSPDLayer): String {
         var url =  EgrnSettingsReader.NSPD_GET_MAP_REQUEST_URL.get().replace("{layer}", layer.layerId.toString())
-        if (EgrnSettingsReader.EGRN_DISABLE_SSL_FOR_REQUEST.get()) {
-            url = url.replace("{site}", EgrnSettingsReader.LOCALHOST_PROXY_URL.get())
-        } else {
-            url = url.replace("{site}", EgrnSettingsReader.NSPD_SITE_URL.get())
-        }
+        url = url.replace("{site}", RussiaAddressHelperPlugin.getNSPDClient().getCurrentSite())
         return url
     }
 

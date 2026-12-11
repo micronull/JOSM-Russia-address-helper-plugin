@@ -27,5 +27,7 @@ class MassActionSettingsReader {
         * @since 0.9.6.8
         */
         val EGRN_MASS_ACTION_GENERATE_ADDRESS_POINTS = BooleanProperty("dl.russiaaddresshelper.mass.generate_address_points", false)
+
+        val EGRN_MASS_ACTION_NEW_PROCESS = BooleanProperty("dl.russiaaddresshelper.mass.new_process", true)
     }
 }

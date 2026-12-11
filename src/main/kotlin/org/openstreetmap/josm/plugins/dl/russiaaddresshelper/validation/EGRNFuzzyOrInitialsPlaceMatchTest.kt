@@ -3,16 +3,19 @@ package org.openstreetmap.josm.plugins.dl.russiaaddresshelper.validation
 import org.openstreetmap.josm.command.ChangePropertyCommand
 import org.openstreetmap.josm.command.Command
 import org.openstreetmap.josm.command.SequenceCommand
+import org.openstreetmap.josm.data.UndoRedoHandler
 import org.openstreetmap.josm.data.osm.*
 import org.openstreetmap.josm.data.validation.Severity
 import org.openstreetmap.josm.data.validation.Test
 import org.openstreetmap.josm.data.validation.TestError
 import org.openstreetmap.josm.gui.ExtendedDialog
 import org.openstreetmap.josm.gui.MainApplication
+import org.openstreetmap.josm.gui.progress.ProgressMonitor
 import org.openstreetmap.josm.gui.widgets.JMultilineLabel
 import org.openstreetmap.josm.plugins.dl.russiaaddresshelper.RussiaAddressHelperPlugin
 import org.openstreetmap.josm.plugins.dl.russiaaddresshelper.api.ParsingFlags
 import org.openstreetmap.josm.plugins.dl.russiaaddresshelper.parsers.ParsedAddress
+import org.openstreetmap.josm.plugins.dl.russiaaddresshelper.settings.io.MassActionSettingsReader.Companion.EGRN_MASS_ACTION_NEW_PROCESS
 import org.openstreetmap.josm.plugins.dl.russiaaddresshelper.tools.GeometryHelper
 import org.openstreetmap.josm.plugins.dl.russiaaddresshelper.tools.TagHelper.Companion.splitLongValue
 import org.openstreetmap.josm.tools.GBC
@@ -20,6 +23,7 @@ import org.openstreetmap.josm.tools.I18n
 import java.awt.GridBagLayout
 import java.awt.event.ActionEvent
 import javax.swing.JPanel
+import javax.swing.SwingUtilities
 
 
 class EGRNFuzzyOrInitialsPlaceMatchTest : Test(
@@ -29,6 +33,7 @@ class EGRNFuzzyOrInitialsPlaceMatchTest : Test(
 
     private var parsedPlaceToPrimitiveMap: Map<Pair<String, EGRNTestCode>, Pair<Set<OsmPrimitive>, String>> =
         mutableMapOf()
+    private var cacheScanned :Boolean = false
 
     override fun visit(w: Way) {
         visitForPrimitive(w)
@@ -38,9 +43,17 @@ class EGRNFuzzyOrInitialsPlaceMatchTest : Test(
         visitForPrimitive(r)
     }
 
+    override fun startTest(progressMonitor: ProgressMonitor?) {
+        parsedPlaceToPrimitiveMap = mutableMapOf()
+        cacheScanned = false
+        super.startTest(progressMonitor)
+    }
+
     fun visitForPrimitive(p: OsmPrimitive) {
+        if (cacheScanned) return
         if (!p.isUsable) return
         if (parsedPlaceToPrimitiveMap.isNotEmpty()) return
+
         //составляем мапу из всех place с которыми было нечеткое или инициальное совпадение при парсинге адресов
         RussiaAddressHelperPlugin.cache.responses.forEach { entry ->
             val primitive = entry.key
@@ -74,40 +87,10 @@ class EGRNFuzzyOrInitialsPlaceMatchTest : Test(
                 )
             }
         }
-
-        parsedPlaceToPrimitiveMap.forEach { entry ->
-            val errorPrimitives = entry.value.first
-            val errorCode = entry.key.second
-            val message: String = if (errorCode == EGRNTestCode.EGRN_PLACE_FUZZY_MATCHING) {
-                EGRNTestCode.EGRN_PLACE_FUZZY_MATCHING.message
-            } else {
-                EGRNTestCode.EGRN_PLACE_MATCH_WITHOUT_INITIALS.message
-            }
-
-            RussiaAddressHelperPlugin.cache.markProcessed(errorPrimitives, errorCode)
-            val highlightPrimitives: List<OsmPrimitive> = errorPrimitives.map { p -> GeometryHelper.getOuterWays(p)}.flatten()
-            errors.add(
-                TestError.builder(
-                    this, Severity.ERROR,
-                    errorCode.code
-                )
-                    .message(I18n.tr(message) + ": ${entry.key.first} " + " -> " + entry.value.second)
-                    .primitives(errorPrimitives)
-                    .highlight(highlightPrimitives)
-                    .build()
-            )
-        }
+        cacheScanned = true
     }
 
     override fun fixError(testError: TestError): Command? {
-        // Диалог и повторный запрос — только после endUpdate() из FixTask, иначе
-        // перерисовка карты и рабочий поток валидатора блокируют друг друга.
-        RussiaAddressHelperPlugin.runFixAfterDatasetUpdate { fixErrorDeferred(testError) }
-        return null
-    }
-
-    private fun fixErrorDeferred(testError: TestError): Command? {
-
         val affectedHousenumbers = mutableSetOf<String>()
         var egrnPlaceName = ""
         var egrnPlaceType = ""
@@ -194,9 +177,25 @@ class EGRNFuzzyOrInitialsPlaceMatchTest : Test(
         }
 
         if (answer == 2) {
-            val dataSet: DataSet = OsmDataManager.getInstance().editDataSet ?: return null
-            dataSet.setSelected(testError.primitives)
-            RussiaAddressHelperPlugin.selectAction.actionPerformed(ActionEvent(this, 0, ""))
+            SwingUtilities.invokeLater {
+                if (EGRN_MASS_ACTION_NEW_PROCESS.get()) {
+                    RussiaAddressHelperPlugin.selectAction.massRequestForSelection(testError.primitives.toList()) { command, _ ->
+                        command?.let { UndoRedoHandler.getInstance().add(it) }
+                        val toValidate = RussiaAddressHelperPlugin.cache.responses.keys.filter { !it.isDeleted }
+                        RussiaAddressHelperPlugin.runEgrnValidation(toValidate)
+                    }
+                } else {
+                    RussiaAddressHelperPlugin.runFixAfterDatasetUpdate {
+                        val dataSet = OsmDataManager.getInstance().editDataSet
+                        if (dataSet != null) {
+                            dataSet.setSelected(testError.primitives)
+                            RussiaAddressHelperPlugin.selectAction.actionPerformed(ActionEvent(this, 0, ""))
+                        }
+                        return@runFixAfterDatasetUpdate null
+                    }
+                }
+            }
+                return null
         }
 
         if (cmds.isNotEmpty()) {
@@ -211,7 +210,28 @@ class EGRNFuzzyOrInitialsPlaceMatchTest : Test(
     }
 
     override fun endTest() {
-        parsedPlaceToPrimitiveMap = mutableMapOf()
+        parsedPlaceToPrimitiveMap.forEach { entry ->
+            val errorPrimitives = entry.value.first
+            val errorCode = entry.key.second
+            val message: String = if (errorCode == EGRNTestCode.EGRN_PLACE_FUZZY_MATCHING) {
+                EGRNTestCode.EGRN_PLACE_FUZZY_MATCHING.message
+            } else {
+                EGRNTestCode.EGRN_PLACE_MATCH_WITHOUT_INITIALS.message
+            }
+
+            RussiaAddressHelperPlugin.cache.markProcessed(errorPrimitives, errorCode)
+            val highlightPrimitives: List<OsmPrimitive> = errorPrimitives.map { p -> GeometryHelper.getOuterWays(p)}.flatten()
+            errors.add(
+                TestError.builder(
+                    this, Severity.ERROR,
+                    errorCode.code
+                )
+                    .message(I18n.tr(message) + ": ${entry.key.first} " + " -> " + entry.value.second)
+                    .primitives(errorPrimitives)
+                    .highlight(highlightPrimitives)
+                    .build()
+            )
+        }
         super.endTest()
     }
 

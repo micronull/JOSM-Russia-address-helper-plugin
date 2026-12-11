@@ -18,12 +18,11 @@ import org.openstreetmap.josm.tools.I18n
 import org.openstreetmap.josm.tools.Logging
 import java.awt.GridBagLayout
 import javax.swing.JPanel
-import kotlin.math.min
 import kotlin.math.roundToLong
 
-class EGRNStreetOrPlaceTooFarTest : Test(
-    I18n.tr("EGRN street/place too far"),
-    I18n.tr("EGRN street/place way too far from street/place in OSM")
+class EGRNPlaceTooFarTest : Test(
+    I18n.tr("EGRN place too far"),
+    I18n.tr("EGRN place way too far from place in OSM")
 ) {
     override fun visit(w: Way) {
         visitForPrimitive(w)
@@ -36,46 +35,12 @@ class EGRNStreetOrPlaceTooFarTest : Test(
     private fun visitForPrimitive(p: OsmPrimitive) {
         //Валидация не учитывает вторичные (не предпочитаемые) валидные адреса
         if (!p.isUsable) return
-        val response = RussiaAddressHelperPlugin.cache.get(p)
+        val response = RussiaAddressHelperPlugin.cache[p]
         if (response == null || response.addressInfo?.getPreferredAddress() == null
         ) {
             return
         }
         val preferredAddress = response.addressInfo.getPreferredAddress()!!
-
-        if (preferredAddress.isMatchedByStreet() && !response.isIgnored(EGRNTestCode.EGRN_STREET_FOUND_TOO_FAR)) {
-            val parsedStreet = preferredAddress.parsedStreet
-
-            val matchingPrimitives = parsedStreet.getMatchingPrimitives()
-            if (matchingPrimitives.isEmpty()) {
-                Logging.warn("EGRN PLUGIN: Parent too far validator got street name ${parsedStreet.name}, but have no matched primitives! ")
-                return
-            }
-            val centroidNode = Node(GeometryHelper.getPrimitiveCentroid(p))
-            val closestStreet = getClosestPrimitive(centroidNode, matchingPrimitives)
-            //существуют ли улицы, заданные ТОЛЬКО отношениями?
-            val closestStreetNode = getClosestPrimitive(centroidNode, (closestStreet as Way).nodes)
-            val distanceToWay = getDistance(centroidNode, closestStreet)
-            val distanceToNode = getDistance(
-                centroidNode,
-                closestStreetNode
-            )
-            val distance = min(distanceToNode, distanceToWay)
-            if (distance > ValidationSettingsReader.DISTANCE_FOR_STREET_WAY_SEARCH.get()
-            ) {
-                val streetName = parsedStreet.name
-                RussiaAddressHelperPlugin.cache.markProcessed(p, EGRNTestCode.EGRN_STREET_FOUND_TOO_FAR)
-                val highlightPrimitives = GeometryHelper.getOuterWays(p).plus(closestStreet)
-                errors.add(
-                    TestError.builder(this, Severity.ERROR, EGRNTestCode.EGRN_STREET_FOUND_TOO_FAR.code)
-                        .message(I18n.tr(EGRNTestCode.EGRN_STREET_FOUND_TOO_FAR.message) + ": " + streetName + " (${distance.roundToLong()} м)")
-                        .primitives(p)
-                        .highlight(highlightPrimitives)
-                        .build()
-                )
-            }
-
-        }
 
         if (preferredAddress.isMatchedByPlace()) {
             val severity = if (preferredAddress.isMatchedByStreet()) Severity.WARNING else Severity.ERROR
@@ -225,14 +190,6 @@ class EGRNStreetOrPlaceTooFarTest : Test(
         val errorText: String
         val osmObjectName: String
         when (egrnTestCode) {
-            EGRNTestCode.EGRN_STREET_FOUND_TOO_FAR -> {
-                osmObjectName = parsedAddress.getPreferredAddress()!!.parsedStreet.name
-                errorText =
-                    "$errorMessage<br>Здание получило из ЕГРН адрес с именем улицы: <b>${osmObjectName}</b>," +
-                            "<br>линия которой в ОСМ находится слишком далеко (более заданного в настройках расстояния в ${ValidationSettingsReader.DISTANCE_FOR_STREET_WAY_SEARCH.get()} метров)" +
-                            "<br>Присвойте это имя более близко расположенной линии проезжей части," +
-                            " или, если ее действительно нет рядом - проигнорируйте эту ошибку."
-            }
             EGRNTestCode.EGRN_PLACE_FOUND_TOO_FAR -> {
                 osmObjectName = parsedAddress.getPreferredAddress()!!.parsedPlace.name
                 errorText =
@@ -311,6 +268,6 @@ class EGRNStreetOrPlaceTooFarTest : Test(
     }
 
     override fun isFixable(testError: TestError): Boolean {
-        return testError.tester is EGRNStreetOrPlaceTooFarTest
+        return testError.tester is EGRNPlaceTooFarTest
     }
 }

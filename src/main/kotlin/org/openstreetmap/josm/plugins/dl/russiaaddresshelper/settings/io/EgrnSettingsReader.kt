@@ -73,5 +73,14 @@ class EgrnSettingsReader {
          * When request is made with boundary of object known, add these margins
          */
         val REQUEST_BOUNDS_MARGIN = IntegerProperty("dl.russiaaddresshelper.nspd.request_boundary_margin", 30)
+
+        /**
+         * @since 0.9.8.2
+         */
+
+        val NSPD_SEARCH_FEATURE_REQUEST_URL = StringProperty (
+            "dl.russiaaddresshelper.nspd.searchfeature.url",
+            "{site}/api/geoportal/v2/search/geoportal?thematicSearchId=5&query={query}"
+        )
     }
 }

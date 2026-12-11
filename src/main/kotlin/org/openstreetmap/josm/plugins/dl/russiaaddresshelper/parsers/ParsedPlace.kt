@@ -66,7 +66,7 @@ data class ParsedPlace(
                 var mostSimilar = ""
                 // Ищем соответствующий адресу примитив
                 val primitiveNamesMap = primitivesToCompare[parsedPlaceType.name] ?: mapOf()
-
+                var exactMatchFound = false
                 for (osmPlaceEntry in primitiveNamesMap) {
                     val osmObjectComparisonName = osmPlaceEntry.key
                     val osmNameTagValue = osmPlaceEntry.value[0].name
@@ -86,6 +86,7 @@ data class ParsedPlace(
                     if (filteredOsmPlaceName.lowercase() == filteredEgrnPlaceName.lowercase()) {
                         if (filteredOsmPlaceName.contains(Regex("""\d"""))) flags.add(ParsingFlags.PLACE_HAS_NUMBERED_NAME)
                         matchedPlaces.plusAssign( ParsedPlace(osmNameTagValue, egrnPlaceName, parsedPlaceType, osmPlaceEntry.value, flags))
+                        exactMatchFound = true
                     } else {
                         if (matchedNumberedPlace(filteredEgrnPlaceName, filteredOsmPlaceName, parsedPlaceType.name)) {
                             Logging.info("EGRN-PLUGIN Matched OSM place name by numerics parsing $egrnPlaceName -> $osmObjectComparisonName")
@@ -120,7 +121,7 @@ data class ParsedPlace(
                     }
                 }
 
-                if (mostSimilar.isNotBlank() && maxSimilarity > 0.9) {
+                if (mostSimilar.isNotBlank() && maxSimilarity > 0.9 && !exactMatchFound) {
                     Logging.warn("EGRN-PLUGIN Exact place match for $egrnPlaceName not found, use most similar: $mostSimilar with distance $maxSimilarity")
                     flags.add(ParsingFlags.PLACE_NAME_FUZZY_MATCH)
                     matchedPlaces.plusAssign( ParsedPlace(
@@ -143,7 +144,7 @@ data class ParsedPlace(
             }
 
             flags.add(ParsingFlags.CANNOT_FIND_PLACE_OBJECT_IN_OSM)
-            var egrnPlaceName: String = ""
+            var egrnPlaceName = ""
             if (parsedPlaceTypes.isNotEmpty()) {
                 egrnPlaceName = extractPlaceName(parsedPlaceTypes.first().egrn.asRegExpList(), filteredEgrnAddress)
             }

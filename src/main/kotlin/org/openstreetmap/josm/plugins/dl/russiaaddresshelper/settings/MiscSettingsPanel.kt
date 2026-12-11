@@ -56,6 +56,7 @@ class MiscSettingsPanel : JPanel(GridBagLayout()) {
             geometryOrthogonalizationThreshold.text,
             1.0, 45.0
         )
+        EXPORT_PARSED_DATA_TO_CSV.put(exportToCSV.isSelected)
     }
 
     fun initFromPreferences() {

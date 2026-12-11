@@ -12,6 +12,7 @@ import org.openstreetmap.josm.data.validation.TestError
 import org.openstreetmap.josm.gui.ExtendedDialog
 import org.openstreetmap.josm.gui.MainApplication
 import org.openstreetmap.josm.gui.Notification
+import org.openstreetmap.josm.gui.progress.ProgressMonitor
 import org.openstreetmap.josm.gui.widgets.JMultilineLabel
 import org.openstreetmap.josm.gui.widgets.JosmTextField
 import org.openstreetmap.josm.plugins.dl.russiaaddresshelper.RussiaAddressHelperPlugin
@@ -34,6 +35,7 @@ class EGRNInitialsStreetMatchingTest : Test(
     private var parsedStreetToPrimitiveMap: Map<String, Pair<Set<OsmPrimitive>, String>> = mutableMapOf()
     private var editedOsmStreetName: String = ""
     private val osmStreetNameEditBox = JosmTextField("")
+    private var cacheProcessed = false
 
     override fun visit(w: Way) {
         visitForPrimitive(w)
@@ -43,7 +45,17 @@ class EGRNInitialsStreetMatchingTest : Test(
         visitForPrimitive(r)
     }
 
+    override fun startTest(progressMonitor: ProgressMonitor?) {
+        parsedStreetToPrimitiveMap = mutableMapOf()
+            editedOsmStreetName = ""
+        osmStreetNameEditBox.text = ""
+        cacheProcessed = false
+
+        super.startTest(progressMonitor)
+    }
+
     fun visitForPrimitive(w: OsmPrimitive) {
+        if (cacheProcessed) return
         if (!w.isUsable) return
         if (parsedStreetToPrimitiveMap.isNotEmpty()) return
         RussiaAddressHelperPlugin.cache.responses.forEach { entry ->
@@ -77,25 +89,7 @@ class EGRNInitialsStreetMatchingTest : Test(
                 }
             }
         }
-
-        parsedStreetToPrimitiveMap.forEach { entry ->
-            val errorPrimitives = entry.value.first
-            RussiaAddressHelperPlugin.cache.markProcessed(
-                errorPrimitives,
-                EGRNTestCode.EGRN_STREET_MATCH_WITHOUT_INITIALS
-            )
-            val highlightPrimitives: List<OsmPrimitive> = errorPrimitives.map{ p -> GeometryHelper.getOuterWays(p)}.flatten()
-            errors.add(
-                TestError.builder(
-                    this, Severity.ERROR,
-                    EGRNTestCode.EGRN_STREET_MATCH_WITHOUT_INITIALS.code
-                )
-                    .message(I18n.tr(EGRNTestCode.EGRN_STREET_MATCH_WITHOUT_INITIALS.message) + ": ${entry.key} " + " -> " + entry.value.second)
-                    .primitives(errorPrimitives)
-                    .highlight(highlightPrimitives)
-                    .build()
-            )
-        }
+        cacheProcessed = true
     }
 
     override fun fixError(testError: TestError): Command? {
@@ -215,7 +209,24 @@ class EGRNInitialsStreetMatchingTest : Test(
     }
 
     override fun endTest() {
-        parsedStreetToPrimitiveMap = mutableMapOf()
+        parsedStreetToPrimitiveMap.forEach { entry ->
+            val errorPrimitives = entry.value.first
+            RussiaAddressHelperPlugin.cache.markProcessed(
+                errorPrimitives,
+                EGRNTestCode.EGRN_STREET_MATCH_WITHOUT_INITIALS
+            )
+            val highlightPrimitives: List<OsmPrimitive> = errorPrimitives.map{ p -> GeometryHelper.getOuterWays(p)}.flatten()
+            errors.add(
+                TestError.builder(
+                    this, Severity.ERROR,
+                    EGRNTestCode.EGRN_STREET_MATCH_WITHOUT_INITIALS.code
+                )
+                    .message(I18n.tr(EGRNTestCode.EGRN_STREET_MATCH_WITHOUT_INITIALS.message) + ": ${entry.key} " + " -> " + entry.value.second)
+                    .primitives(errorPrimitives)
+                    .highlight(highlightPrimitives)
+                    .build()
+            )
+        }
         super.endTest()
     }
 

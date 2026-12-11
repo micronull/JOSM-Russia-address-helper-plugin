@@ -17,7 +17,7 @@ class FileHelper {
         fun getCurrentExportFilename() :String {
             val formatter = DateTimeFormatter.ofPattern("YYYY_MM_dd")
             val date = LocalDateTime.now()
-            return "addressExport_${RussiaAddressHelperPlugin.versionInfo}_${formatter.format(date)}.csv"
+            return "addressExport_${RussiaAddressHelperPlugin.versionInfo.split("#")[0]}_${formatter.format(date)}.csv"
         }
 
         fun exportData(filename: String = "addressHelperExport.csv", dataToExport: Collection<ValidationRecord>) {

@@ -80,7 +80,7 @@ class EGRNConflictedDataTest : Test(
 
     override fun fixError(testError: TestError): Command? {
         val primitive = testError.primitives.iterator().next()
-        val egrnResult = RussiaAddressHelperPlugin.cache.get(primitive)
+        val egrnResult = RussiaAddressHelperPlugin.cache[primitive]
         var buildingFeature = egrnResult?.data?.responses?.get(NSPDLayer.BUILDING)?.features?.firstOrNull()
         if (buildingFeature == null) {
             buildingFeature = egrnResult?.data?.responses?.get(NSPDLayer.UNFINISHED)?.features?.firstOrNull()
@@ -98,7 +98,7 @@ class EGRNConflictedDataTest : Test(
             I18n.tr("Валидация конфликтных данных"),
             primitive,
             conflictedTags = getConflictedTags(RussiaAddressHelperPlugin.cache.get(primitive)!!, primitive),
-            egrnAddress = RussiaAddressHelperPlugin.cache.get(primitive)!!.addressInfo?.getPreferredAddress()?.egrnAddress,
+            egrnAddress = RussiaAddressHelperPlugin.cache[primitive]!!.addressInfo?.getPreferredAddress()?.egrnAddress,
             rawEgrnTags,
             *buttonTexts
         )
