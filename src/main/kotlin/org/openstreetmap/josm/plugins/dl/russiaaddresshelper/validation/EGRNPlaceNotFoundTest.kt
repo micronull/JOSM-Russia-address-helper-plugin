@@ -2,6 +2,7 @@ package org.openstreetmap.josm.plugins.dl.russiaaddresshelper.validation
 
 import org.apache.commons.lang3.StringUtils
 import org.openstreetmap.josm.command.Command
+import org.openstreetmap.josm.data.UndoRedoHandler
 import org.openstreetmap.josm.data.osm.*
 import org.openstreetmap.josm.data.validation.Severity
 import org.openstreetmap.josm.data.validation.Test
@@ -12,12 +13,14 @@ import org.openstreetmap.josm.gui.widgets.JMultilineLabel
 import org.openstreetmap.josm.plugins.dl.russiaaddresshelper.RussiaAddressHelperPlugin
 import org.openstreetmap.josm.plugins.dl.russiaaddresshelper.api.ParsingFlags
 import org.openstreetmap.josm.plugins.dl.russiaaddresshelper.parsers.ParsedAddress
+import org.openstreetmap.josm.plugins.dl.russiaaddresshelper.settings.io.MassActionSettingsReader.Companion.EGRN_MASS_ACTION_NEW_PROCESS
 import org.openstreetmap.josm.plugins.dl.russiaaddresshelper.tools.GeometryHelper
 import org.openstreetmap.josm.tools.GBC
 import org.openstreetmap.josm.tools.I18n
 import java.awt.GridBagLayout
 import java.awt.event.ActionEvent
 import javax.swing.JPanel
+import javax.swing.SwingUtilities
 
 
 class EGRNPlaceNotFoundTest : Test(
@@ -83,13 +86,6 @@ class EGRNPlaceNotFoundTest : Test(
     }
 
     override fun fixError(testError: TestError): Command? {
-        // Диалог и повторный запрос — только после endUpdate() из FixTask, иначе
-        // перерисовка карты и рабочий поток валидатора блокируют друг друга.
-        RussiaAddressHelperPlugin.runFixAfterDatasetUpdate { fixErrorDeferred(testError) }
-        return null
-    }
-
-    private fun fixErrorDeferred(testError: TestError): Command? {
         var egrnPlaceName = ""
         val affectedHousenumbers = mutableListOf<String>()
         val affectedAddresses = mutableListOf<ParsedAddress>()
@@ -118,7 +114,7 @@ class EGRNPlaceNotFoundTest : Test(
                     "<br> получили из ЕГРН адрес с именем места: <b>${egrnPlaceName}</b>,<br>" +
                     "который не был сопоставлен с обьектом, существующим в данных ОСМ.<br>" +
                     "Возможно, точка или контур населенного пункта не попали в область загрузки.<br>" +
-                    "Загрузите данные или создайте точку/контур обьекта.",
+                    "Загрузите данные или создайте точку/контур объекта.",
             false,
             true
         )
@@ -157,9 +153,24 @@ class EGRNPlaceNotFoundTest : Test(
             return null
         }
         if (answer == 1) {
-            val dataSet: DataSet = OsmDataManager.getInstance().editDataSet ?: return null
-            dataSet.setSelected(testError.primitives)
-            RussiaAddressHelperPlugin.selectAction.actionPerformed(ActionEvent(this, 0, ""))
+            SwingUtilities.invokeLater {
+                if (EGRN_MASS_ACTION_NEW_PROCESS.get()) {
+                    RussiaAddressHelperPlugin.selectAction.massRequestForSelection(testError.primitives.toList()) { command, _ ->
+                        command?.let { UndoRedoHandler.getInstance().add(it) }
+                        val toValidate = RussiaAddressHelperPlugin.cache.responses.keys.filter { !it.isDeleted }
+                        RussiaAddressHelperPlugin.runEgrnValidation(toValidate)
+                    }
+                } else {
+                    RussiaAddressHelperPlugin.runFixAfterDatasetUpdate {
+                        val dataSet = OsmDataManager.getInstance().editDataSet
+                        if (dataSet != null) {
+                            dataSet.setSelected(testError.primitives)
+                            RussiaAddressHelperPlugin.selectAction.actionPerformed(ActionEvent(this, 0, ""))
+                        }
+                        return@runFixAfterDatasetUpdate null
+                    }
+                }
+            }
         }
 
         return null

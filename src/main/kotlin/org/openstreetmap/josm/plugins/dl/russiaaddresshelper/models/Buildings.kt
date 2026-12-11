@@ -16,6 +16,7 @@ import org.openstreetmap.josm.gui.Notification
 import org.openstreetmap.josm.plugins.dl.russiaaddresshelper.RussiaAddressHelperPlugin
 import org.openstreetmap.josm.plugins.dl.russiaaddresshelper.api.*
 import org.openstreetmap.josm.plugins.dl.russiaaddresshelper.settings.io.*
+import org.openstreetmap.josm.plugins.dl.russiaaddresshelper.settings.io.MassActionSettingsReader.Companion.EGRN_MASS_ACTION_NEW_PROCESS
 import org.openstreetmap.josm.plugins.dl.russiaaddresshelper.tools.DeleteDoubles
 import org.openstreetmap.josm.plugins.dl.russiaaddresshelper.tools.GeometryHelper
 import org.openstreetmap.josm.plugins.dl.russiaaddresshelper.tools.GeometryHelper.Companion.generateBuildingMultiPolygon
@@ -44,8 +45,7 @@ class Buildings(objects: List<OsmPrimitive>) {
     class LoadListener {
         var onResponse: ((res: Response?) -> Unit)? = null
         var onResponseContinue: (() -> Unit)? = null
-        var onNotFoundStreetParser: ((List<Pair<String, String>>) -> Unit)? = null
-        var onComplete: ((changeBuildings: Array<OsmPrimitive>) -> Unit)? = null
+        var onComplete: ((changeBuildings: Array<OsmPrimitive>, cmds: MutableList<Command>) -> Unit)? = null
     }
 
     private val CONSECUTIVE_FAILURE_LIMIT = 10
@@ -102,7 +102,9 @@ class Buildings(objects: List<OsmPrimitive>) {
             val ds = map.mapView.layerManager.editDataSet
             val cmds: MutableList<Command> = mutableListOf()
 
-            sanitize()
+            if (items.isNotEmpty()) {
+                items = DeleteDoubles().clearAddresses(items)
+            }
 
             val changedObjects: MutableList<OsmPrimitive> = mutableListOf()
 
@@ -111,11 +113,19 @@ class Buildings(objects: List<OsmPrimitive>) {
                 for (building in items) {
                     if (building.osmPrimitive is Node && building.importedGeometry.isNotEmpty()) {
                         cmds.addAll(building.importedGeometry.first().first)
-                        val buildingPrimitive = building.importedGeometry.first().second!!
-                        if (building.preparedTags.isNotEmpty()) {
-                            cmds.add(ChangePropertyCommand(ds, mutableListOf(buildingPrimitive), building.preparedTags))
+                        if (building.importedGeometry.first().second != null) {
+                            val buildingPrimitive = building.importedGeometry.first().second!!
+                            if (building.preparedTags.isNotEmpty()) {
+                                cmds.add(
+                                    ChangePropertyCommand(
+                                        ds,
+                                        mutableListOf(buildingPrimitive),
+                                        building.preparedTags
+                                    )
+                                )
+                            }
+                            changedObjects.add(buildingPrimitive)
                         }
-                        changedObjects.add(buildingPrimitive)
                     } else {
                         building.preparedTags.forEach { (key, value) ->
                             if (!building.osmPrimitive.hasTag(key)) {
@@ -132,7 +142,7 @@ class Buildings(objects: List<OsmPrimitive>) {
                     }
                 }
             }
-
+            val resultCommands: MutableList<Command> = mutableListOf()
             if (cmds.size > 0) {
                 val geometryImport = items.isNotEmpty() && items[0].osmPrimitive is Node
                 val commandDescription = if (geometryImport) {
@@ -144,26 +154,48 @@ class Buildings(objects: List<OsmPrimitive>) {
                 // JOSM требует изменять данные в EDT: UndoRedoHandler.add() вызывает
                 // DataSet.beginUpdate() (write lock), и из рабочего потока это даёт
                 // взаимную блокировку с StyledMapRenderer, который держит read lock в EDT.
-                SwingUtilities.invokeAndWait { UndoRedoHandler.getInstance().add(c) }
+                if (EGRN_MASS_ACTION_NEW_PROCESS.get()) {
+                    resultCommands.add(c)
+                } else {
+                    SwingUtilities.invokeAndWait { UndoRedoHandler.getInstance().add(c) }
 
-                val orthoCmds: MutableList<Command> = mutableListOf()
-                items.forEach {
-                    if (it.importedGeometry.isNotEmpty()) {
-                        val primitive = it.importedGeometry.first().second
-                        if (primitive != null) {
-                            orthoCmds.addAll(GeometryHelper.orthogonalizePrimitive(primitive))
+                    val orthoCmds: MutableList<Command> = mutableListOf()
+                    items.forEach {
+                        if (it.importedGeometry.isNotEmpty()) {
+                            val primitive = it.importedGeometry.first().second
+                            if (primitive != null) {
+                                val cmdsForPrimitive = mutableListOf<Command>()
+                                SwingUtilities.invokeAndWait {
+                                    cmdsForPrimitive.addAll(GeometryHelper.orthogonalizePrimitive(primitive))
+                                }
+                                orthoCmds.addAll(cmdsForPrimitive)
+                            }
                         }
                     }
-                }
-                if (orthoCmds.isNotEmpty()) {
-                    val orthoCommand = SequenceCommand(I18n.tr("Orthogonalize imported geometry"), orthoCmds)
-                    SwingUtilities.invokeAndWait { UndoRedoHandler.getInstance().add(orthoCommand) }
+                    if (orthoCmds.isNotEmpty()) {
+                        val orthoCommand = SequenceCommand(I18n.tr("Orthogonalize imported geometry"), orthoCmds)
+                        SwingUtilities.invokeAndWait { UndoRedoHandler.getInstance().add(orthoCommand) }
+                    }
                 }
             }
 
             // onComplete тоже меняет данные (удаляет вспомогательную линию, меняет выделение),
             // поэтому и он должен выполняться в EDT.
-            SwingUtilities.invokeAndWait { loadListener?.onComplete?.invoke(changedObjects.toTypedArray()) }
+            if (EGRN_MASS_ACTION_NEW_PROCESS.get()) {
+                SwingUtilities.invokeLater {
+                    loadListener?.onComplete?.invoke(
+                        changedObjects.toTypedArray(),
+                        resultCommands
+                    )
+                }
+            } else {
+                SwingUtilities.invokeAndWait {
+                    loadListener?.onComplete?.invoke(
+                        changedObjects.toTypedArray(),
+                        resultCommands
+                    )
+                }
+            }
         }
         return scope
     }
@@ -185,120 +217,122 @@ class Buildings(objects: List<OsmPrimitive>) {
         var consecutiveFailures = 0
         var isBanned = false
         items.mapIndexed { index, building ->
-            scope.launch {
-                try {
-                    semaphore.acquire()
-                    val layersToRequest = LayerFilterSettingsReader.getMassRequestActionEnabledLayers()
-                    var nspdResponse = NSPDResponse(mutableMapOf())
-                    run layerRequestLoop@{
-                        layersToRequest.forEach { layer ->
-                            if (isBanned) {
-                                val msg =
-                                    I18n.tr("Too many consecutive failures, your IP maybe banned from EGRN side 8(")
-                                Notification(msg).setIcon(JOptionPane.WARNING_MESSAGE).show()
-                                return@layerRequestLoop
-                            }
-                            //TODO вынести в настройки
-                            var retries = 2
-                            var needToRepeat = true
-                            while (needToRepeat) {
-                                try {
-                                    if (RussiaAddressHelperPlugin.cache.contains(building.osmPrimitive) && RussiaAddressHelperPlugin.cache[building.osmPrimitive]?.isClean == true) {
-                                        RussiaAddressHelperPlugin.cacheHitsPerSession++
-                                        cacheHits++
-                                        nspdResponse = RussiaAddressHelperPlugin.cache[building.osmPrimitive]!!.data
-                                        loadListener?.onResponse?.invoke(null)
-                                        return@layerRequestLoop
-                                    } else {
-                                        val (_, response, result) = building.requestNewApi(layer)
-                                            .responseObject<GetFeatureInfoResponse>(jacksonDeserializerOf())
-                                        requestsTotal++
-                                        RussiaAddressHelperPlugin.totalRequestsPerSession++
-                                        needToRepeat = false
-                                        when (result) {
-                                            is Result.Success -> {
-                                                RussiaAddressHelperPlugin.totalSuccessRequestsPerSession++
-                                                nspdResponse.addResponse(result.value, layer)
-                                                loadListener?.onResponse?.invoke(response)
-                                                consecutiveFailures = 0
-                                            }
-
-                                            is Result.Failure -> {
-                                                failuresTotal++
-                                                consecutiveFailures++
-                                                if (retries > 0) {
-                                                    needToRepeat = true
-                                                    retriesTotal++
-                                                    val msg =
-                                                        I18n.tr("Data request error, retries left:") + " $retries"
-                                                    Notification(msg).setIcon(JOptionPane.WARNING_MESSAGE).show()
-                                                } else {
+            try {
+                scope.launch {
+                    try {
+                        semaphore.acquire()
+                        val layersToRequest = LayerFilterSettingsReader.getMassRequestActionEnabledLayers()
+                        var nspdResponse = NSPDResponse(mutableMapOf())
+                        run layerRequestLoop@{
+                            layersToRequest.forEach { layer ->
+                                if (isBanned) {
+                                    val msg =
+                                        I18n.tr("Too many consecutive failures, your IP maybe banned from EGRN side 8(")
+                                    Notification(msg).setIcon(JOptionPane.WARNING_MESSAGE).show()
+                                    return@layerRequestLoop
+                                }
+                                //TODO вынести в настройки
+                                var retries = 2
+                                var needToRepeat = true
+                                while (needToRepeat) {
+                                    try {
+                                        if (RussiaAddressHelperPlugin.cache.contains(building.osmPrimitive) && RussiaAddressHelperPlugin.cache[building.osmPrimitive]?.isClean == true) {
+                                            RussiaAddressHelperPlugin.cacheHitsPerSession++
+                                            cacheHits++
+                                            nspdResponse = RussiaAddressHelperPlugin.cache[building.osmPrimitive]!!.data
+                                            loadListener?.onResponse?.invoke(null)
+                                            return@layerRequestLoop
+                                        } else {
+                                            val (_, response, result) = building.requestNewApi(layer)
+                                                .responseObject<GetFeatureInfoResponse>(jacksonDeserializerOf())
+                                            requestsTotal++
+                                            RussiaAddressHelperPlugin.totalRequestsPerSession++
+                                            needToRepeat = false
+                                            when (result) {
+                                                is Result.Success -> {
+                                                    RussiaAddressHelperPlugin.totalSuccessRequestsPerSession++
+                                                    nspdResponse.addResponse(result.value, layer)
                                                     loadListener?.onResponse?.invoke(response)
-                                                    noRetriesLeft++
-                                                    processedItems++
-                                                    //add as failed request
+                                                    consecutiveFailures = 0
                                                 }
-                                                Logging.info("EGRN-PLUGIN Request failure, retries $retries")
-                                                Logging.warn(result.getException().message)
-                                                retries--
-                                                isBanned = consecutiveFailures > CONSECUTIVE_FAILURE_LIMIT
-                                                if (processedItems == items.size || isBanned) {
-                                                    val finishTime = LocalDateTime.now()
-                                                    printReport(
-                                                        requestsTotal,
-                                                        failuresTotal,
-                                                        retriesTotal,
-                                                        noRetriesLeft,
-                                                        cacheHits,
-                                                        startTime,
-                                                        finishTime
-                                                    )
-                                                    loadListener?.onResponseContinue?.invoke()
-                                                    channel.close()
+
+                                                is Result.Failure -> {
+                                                    failuresTotal++
+                                                    consecutiveFailures++
+                                                    if (retries > 0) {
+                                                        needToRepeat = true
+                                                        retriesTotal++
+                                                        val msg =
+                                                            I18n.tr("Data request error, retries left:") + " $retries"
+                                                        Notification(msg).setIcon(JOptionPane.WARNING_MESSAGE).show()
+                                                    } else {
+                                                        loadListener?.onResponse?.invoke(response)
+                                                        noRetriesLeft++
+                                                        processedItems++
+                                                        //add as failed request
+                                                    }
+                                                    Logging.info("EGRN-PLUGIN Request failure, retries $retries")
+                                                    Logging.warn(result.getException().message)
+                                                    retries--
+                                                    isBanned = consecutiveFailures > CONSECUTIVE_FAILURE_LIMIT
+                                                    if (processedItems == items.size || isBanned) {
+                                                        val finishTime = LocalDateTime.now()
+                                                        printReport(
+                                                            requestsTotal,
+                                                            failuresTotal,
+                                                            retriesTotal,
+                                                            noRetriesLeft,
+                                                            cacheHits,
+                                                            startTime,
+                                                            finishTime
+                                                        )
+                                                        loadListener?.onResponseContinue?.invoke()
+                                                        channel.close()
+                                                    }
                                                 }
                                             }
                                         }
+                                    } catch (e: Exception) {
+                                        Logging.warn("EGRN UNPROCESSED EXCEPTION: ${e.message}")
+                                        Logging.error(e)
+                                        throw e
                                     }
-                                } catch (e: Exception) {
-                                    Logging.warn("EGRN UNPROCESSED EXCEPTION: ${e.message}")
-                                    Logging.error(e)
-                                    throw e
                                 }
+
                             }
 
                         }
-
-                    }
-                    if (!channel.isClosedForSend) {
-                        if (nspdResponse.isNotEmpty()) {
-                            channel.send(ChannelData(building, nspdResponse))
+                        if (!channel.isClosedForSend) {
+                            if (nspdResponse.isNotEmpty()) {
+                                channel.send(ChannelData(building, nspdResponse))
+                            }
+                            processedItems++
+                            if (processedItems == items.size) {
+                                val finishTime = LocalDateTime.now()
+                                printReport(
+                                    requestsTotal,
+                                    failuresTotal,
+                                    retriesTotal,
+                                    noRetriesLeft,
+                                    cacheHits,
+                                    startTime,
+                                    finishTime
+                                )
+                                loadListener?.onResponseContinue?.invoke()
+                                channel.close()
+                            } else {
+                                delay((EgrnSettingsReader.REQUEST_DELAY.get() * 100).toLong())
+                            }
                         }
-                        processedItems++
-                        if (processedItems == items.size) {
-                            val finishTime = LocalDateTime.now()
-                            printReport(
-                                requestsTotal,
-                                failuresTotal,
-                                retriesTotal,
-                                noRetriesLeft,
-                                cacheHits,
-                                startTime,
-                                finishTime
-                            )
-                            loadListener?.onResponseContinue?.invoke()
-                            channel.close()
-                        } else {
-                            delay((EgrnSettingsReader.REQUEST_DELAY.get() * 100).toLong())
-                        }
+                        //end ForEach
+                    } finally {
+                        if (scope.isActive) semaphore.release()
                     }
-                    //end ForEach
-                } finally {
-                    if (scope.isActive) semaphore.release()
                 }
+            } finally {
+                if (!channel.isClosedForSend && processedItems >= items.size) channel.close()
             }
         }
-
-
         return channel
     }
 
@@ -480,14 +514,6 @@ class Buildings(objects: List<OsmPrimitive>) {
                 )
             } min ${ChronoUnit.SECONDS.between(startTime, finishTime)} sec"
         )
-    }
-
-    private fun sanitize() {
-        items.removeAll { (it.preparedTags.isEmpty() && it.osmPrimitive !is Node) || (it.osmPrimitive is Node && it.importedGeometry.isEmpty() && it.preparedTags.isEmpty()) }
-
-        if (items.isNotEmpty()) {
-            items = DeleteDoubles().clearAddresses(items)
-        }
     }
 
 }

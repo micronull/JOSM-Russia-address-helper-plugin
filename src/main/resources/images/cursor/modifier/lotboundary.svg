@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16">
+    <!-- Пятиугольник (максимально растянут по краям) -->
+    <path d="M 6.5,0.6 L 15.4,0.6 L 15.4,15.4 L 0.6,15.4 L 0.6,6.5 Z"
+          fill="none" stroke="#ff9900" stroke-width="1.2" stroke-dasharray="1.5,1.5" stroke-linejoin="round"/>
+
+    <!-- Домик (уменьшен на 10%, добавлены свесы крыши) -->
+    <path d="M 4.5,14.5
+           L 4.5,8.5
+           L 3.0,8.5
+           L 8.0,4.2
+           L 13.0,8.5
+           L 11.5,8.5
+           L 11.5,14.5 Z"
+          fill="#ffffff" stroke="#000000" stroke-width="1.2" stroke-linejoin="round"/>
+</svg>

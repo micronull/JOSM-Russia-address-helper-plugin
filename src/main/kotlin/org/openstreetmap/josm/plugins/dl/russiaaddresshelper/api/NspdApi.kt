@@ -16,6 +16,7 @@ import org.openstreetmap.josm.plugins.dl.russiaaddresshelper.tools.GeometryHelpe
 import org.openstreetmap.josm.tools.Logging
 import java.net.MalformedURLException
 import java.net.URL
+import java.security.SecureRandom
 import java.security.cert.X509Certificate
 import javax.net.ssl.HostnameVerifier
 import javax.net.ssl.SSLContext
@@ -24,27 +25,7 @@ import javax.net.ssl.X509TrustManager
 
 class NspdApi(private val url: String, private val userAgent: String, private val referer: String) {
     fun request(coordinate: EastNorth, layer: NSPDLayer, bbox: BBox?): Request {
-        // Глушим проверку SSL, пока у ППК и/или у JOSM проблемы с сертификатом.
-        // https://stackoverflow.com/questions/47460211/kotlin-library-that-can-do-https-connection-without-certificate-verification-li
-        val manager: FuelManager
-        if (EgrnSettingsReader.EGRN_DISABLE_SSL_FOR_REQUEST.get()) {
-            manager = FuelManager().apply {
-                val trustAllCerts = arrayOf<TrustManager>(object : X509TrustManager {
-                    override fun getAcceptedIssuers(): Array<X509Certificate>? = null
-                    override fun checkClientTrusted(chain: Array<X509Certificate>, authType: String) = Unit
-                    override fun checkServerTrusted(chain: Array<X509Certificate>, authType: String) = Unit
-                })
-
-                socketFactory = SSLContext.getInstance("SSL").apply {
-                    init(null, trustAllCerts, java.security.SecureRandom())
-                }.socketFactory
-
-                hostnameVerifier = HostnameVerifier { _, _ -> true }
-
-            }
-        } else {
-            manager = FuelManager()
-        }
+        val manager: FuelManager = getFuelManager()
 
         return manager.request(Method.GET, makeUrl(coordinate, layer, bbox).toString()).header(
             mapOf(
@@ -54,6 +35,44 @@ class NspdApi(private val url: String, private val userAgent: String, private va
                 "Referer" to referer
             )
         ).timeoutRead(EgrnSettingsReader.REQUEST_TIMEOUT.get())
+    }
+
+    fun searchRequest(url: String, parameters: ArrayList<Pair<String, String>>): Request {
+        val manager: FuelManager = getFuelManager()
+
+        return manager.request(Method.GET, insertParameters(url, parameters).toString()).header(
+            mapOf(
+                Headers.ACCEPT to "application/json",
+                Headers.CONTENT_TYPE to "application/json",
+                Headers.USER_AGENT to userAgent,
+                "Referer" to referer
+            )
+        ).timeoutRead(EgrnSettingsReader.REQUEST_TIMEOUT.get())
+    }
+
+    private fun getFuelManager(): FuelManager {
+        val manager: FuelManager
+        // Глушим проверку SSL, пока у ППК и/или у JOSM проблемы с сертификатом.
+        // https://stackoverflow.com/questions/47460211/kotlin-library-that-can-do-https-connection-without-certificate-verification-li
+        if (EgrnSettingsReader.EGRN_DISABLE_SSL_FOR_REQUEST.get()) {
+            manager = FuelManager().apply {
+                val trustAllCerts = arrayOf<TrustManager>(object : X509TrustManager {
+                    override fun getAcceptedIssuers(): Array<X509Certificate>? = null
+                    override fun checkClientTrusted(chain: Array<X509Certificate>, authType: String) = Unit
+                    override fun checkServerTrusted(chain: Array<X509Certificate>, authType: String) = Unit
+                })
+
+                socketFactory = SSLContext.getInstance("SSL").apply {
+                    init(null, trustAllCerts, SecureRandom())
+                }.socketFactory
+
+                hostnameVerifier = HostnameVerifier { _, _ -> true }
+
+            }
+        } else {
+            manager = FuelManager()
+        }
+        return manager
     }
 
     private fun getFullUrl(coordinate: EastNorth, layer: String, boundary: BBox?): String {
@@ -113,7 +132,25 @@ class NspdApi(private val url: String, private val userAgent: String, private va
         }
     }
 
+    private fun insertParameters(url: String, parameters: ArrayList<Pair<String, String>>): URL {
+        return try {
+            var result = url
+            parameters.forEach{ it -> result = result.replace("{${it.first}}",it.second)}
+            URL(result)
+        } catch (e: MalformedURLException) {
+            throw OsmTransferException(e)
+        }
+    }
+
     private fun getLayerShift(coordinate: EastNorth): EastNorth {
         return LayerShiftSettingsReader.correctCoordinate(coordinate)
+    }
+
+    fun getCurrentSite () :String {
+        return if (EgrnSettingsReader.EGRN_DISABLE_SSL_FOR_REQUEST.get()) {
+            EgrnSettingsReader.LOCALHOST_PROXY_URL.get()
+        } else {
+            EgrnSettingsReader.NSPD_SITE_URL.get()
+        }
     }
 }

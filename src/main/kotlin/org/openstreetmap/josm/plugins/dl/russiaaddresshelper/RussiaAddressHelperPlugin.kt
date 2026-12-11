@@ -17,16 +17,19 @@ import org.openstreetmap.josm.plugins.dl.russiaaddresshelper.actions.AddNSPDLaye
 import org.openstreetmap.josm.plugins.dl.russiaaddresshelper.actions.ClickAction
 import org.openstreetmap.josm.plugins.dl.russiaaddresshelper.actions.SelectAction
 import org.openstreetmap.josm.plugins.dl.russiaaddresshelper.api.NspdApi
+import org.openstreetmap.josm.plugins.dl.russiaaddresshelper.models.OoptInfoRecord
 import org.openstreetmap.josm.plugins.dl.russiaaddresshelper.parsers.ParsedAddress
 import org.openstreetmap.josm.plugins.dl.russiaaddresshelper.settings.PluginSetting
 import org.openstreetmap.josm.plugins.dl.russiaaddresshelper.settings.io.EgrnSettingsReader
 import org.openstreetmap.josm.plugins.dl.russiaaddresshelper.tools.AddressRegistryCache
+import org.openstreetmap.josm.plugins.dl.russiaaddresshelper.tools.LayerShiftCorrector
 import org.openstreetmap.josm.plugins.dl.russiaaddresshelper.uploadhooks.EGRNCleanPluginCache
 import org.openstreetmap.josm.plugins.dl.russiaaddresshelper.uploadhooks.EGRNUploadTagFilter
 import org.openstreetmap.josm.plugins.dl.russiaaddresshelper.validation.*
 import org.openstreetmap.josm.tools.I18n
 import org.openstreetmap.josm.tools.ImageProvider
 import org.openstreetmap.josm.tools.Logging
+import java.util.concurrent.ConcurrentHashMap
 import javax.swing.JMenu
 import javax.swing.SwingUtilities
 
@@ -38,6 +41,7 @@ class RussiaAddressHelperPlugin(info: PluginInformation) : Plugin(info) {
 
         cache.initListener()
         addressRegistry.initListener()
+        layerShiftCorrector.initListener()
     }
 
     companion object {
@@ -49,6 +53,8 @@ class RussiaAddressHelperPlugin(info: PluginInformation) : Plugin(info) {
 
         val cache: ValidatorCache = ValidatorCache()
         val addressRegistry: AddressRegistryCache = AddressRegistryCache()
+        val ooptSearchCache : ConcurrentHashMap<String, OoptInfoRecord> = ConcurrentHashMap()
+        val layerShiftCorrector: LayerShiftCorrector = LayerShiftCorrector()
 
         val egrnUploadTagFilterHook: EGRNUploadTagFilter = EGRNUploadTagFilter()
         val cleanPluginCacheHook: EGRNCleanPluginCache = EGRNCleanPluginCache()
@@ -74,6 +80,8 @@ class RussiaAddressHelperPlugin(info: PluginInformation) : Plugin(info) {
                 EgrnSettingsReader.NSPD_SITE_URL.get()
             )
         }
+
+
 
         /**
          * Откладывает обработку ошибки валидатора до завершения текущего обновления данных.
@@ -197,12 +205,14 @@ class RussiaAddressHelperPlugin(info: PluginInformation) : Plugin(info) {
         OsmValidator.addTest(EGRNFlatsInAddressTest::class.java)
         OsmValidator.addTest(EGRNPlaceNotFoundTest::class.java)
         OsmValidator.addTest(EGRNFuzzyOrInitialsPlaceMatchTest::class.java)
-        OsmValidator.addTest(EGRNNewDuplicateAddressesTest::class.java)
-        OsmValidator.addTest(EGRNStreetOrPlaceTooFarTest::class.java)
+        OsmValidator.addTest(EGRNDuplicateAddressesTest::class.java)
+        OsmValidator.addTest(EGRNPlaceTooFarTest::class.java)
+        OsmValidator.addTest(EGRNStreetTooFarTest::class.java)
         OsmValidator.addTest(EGRNConflictedDataTest::class.java)
 
         UploadAction.registerUploadHook(cleanPluginCacheHook, true)
         UploadAction.registerUploadHook(egrnUploadTagFilterHook, true)
+
     }
 
     private fun menuInit(menu: JMenu) {

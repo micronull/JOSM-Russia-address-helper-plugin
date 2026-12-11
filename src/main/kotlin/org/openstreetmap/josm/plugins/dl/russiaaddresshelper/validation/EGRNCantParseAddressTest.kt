@@ -42,7 +42,7 @@ class EGRNCantParseAddressTest : Test(
 
     private fun visitForPrimitive(p: OsmPrimitive) {
         if (!p.isUsable) return
-        val egrnResult = RussiaAddressHelperPlugin.cache.get(p)
+        val egrnResult = RussiaAddressHelperPlugin.cache[p]
 
         if (egrnResult != null && (egrnResult.addressInfo?.getNonValidAddresses()?.isNotEmpty() == true)) {
             val addressInfo = egrnResult.addressInfo

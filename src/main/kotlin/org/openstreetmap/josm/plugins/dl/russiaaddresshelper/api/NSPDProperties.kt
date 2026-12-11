@@ -128,7 +128,19 @@ data class NSPDOptions(
     @JsonProperty("params_depth") val constructDepth: String? = null, //пока не встречал значения !=0
     @JsonProperty("params_year_commisioning") val constructYearCommissioning: String? = null,
     @JsonProperty("params_year_built") val constructYearBuilt: String? = null,
-
+    //options for natural reserves
+    @JsonProperty("cadastral_district") val cadastralDistrict: String? = null,
+    @JsonProperty("content_restrict_encumbrances") val contentRestrictEncumbrances: String? = null,
+    @JsonProperty("legal_act_document_date") val legalActDocumentDate: String? = null,
+    @JsonProperty("legal_act_document_issuer") val legalActDocumentIssuer: String? = null,
+    @JsonProperty("legal_act_document_name") val legalActDocumentName: String? = null,
+    @JsonProperty("legal_act_document_number") val legalActDocumentNumber: String? = null,
+    @JsonProperty("name_by_doc") val nameByDoc: String? = null,
+    @JsonProperty("old_account_number") val oldAccountNumber: String? = null,
+    @JsonProperty("reg_numb_border") val regNumbBorder: String? = null,
+    @JsonProperty("registration_date") val registrationDate: String? = null,
+    @JsonProperty("type_boundary_value") val typeBoundaryValue: String? = null,
+    @JsonProperty("type_zone") val typeZone: String? = null,
 
     ) {
     fun getAnyReadableAddress(): String? {

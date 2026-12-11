@@ -39,7 +39,7 @@ class EGRNAddressAddedTest : Test(
 
     private fun visitForPrimitive(p: OsmPrimitive) {
         if (!p.isUsable) return
-        val egrnResult = RussiaAddressHelperPlugin.cache.get(p)
+        val egrnResult = RussiaAddressHelperPlugin.cache[p]
         if (egrnResult != null && egrnResult.addressInfo?.getDistinctValidAddresses(true)?.isNotEmpty() == true) {
             val validAddresses = egrnResult.addressInfo.getDistinctValidAddresses(true)
             val addedAddress = validAddresses.find { address -> address.getOsmAddress().getBaseAddressTagsWithSource().all { p.hasTag(it.key, it.value) } }
